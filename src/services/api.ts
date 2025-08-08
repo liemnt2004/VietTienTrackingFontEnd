@@ -1,13 +1,6 @@
-// API service for backend communication
-
-// const API_BASE_URL = import.meta.env.DEV
-//     ? '/api'  // Development: use Vite proxy
-//     : 'https://api.wanrenbuffet.online/api'; // Production: direct call
-
-const API_BASE_URL = "https://api.wanrenbuffet.online/api";
+const API_BASE_URL = "https://api.wanrenbuffet.online/api"; // Production: direct call
 
 console.log("🔧 API URL:", API_BASE_URL);
-console.log("🔧 API URL:", "https://api.wanrenbuffet.online/api");
 console.log("🔧 Environment:", import.meta.env.DEV ? "development" : "production");
 
 // Define status type for better type safety
@@ -143,7 +136,7 @@ const zaloRequest = async <T>(
    });
 };
 
-// Standard fetch request
+// Fallback fetch request
 const fetchRequest = async <T>(endpoint: string, options: RequestInit = {}): Promise<T> => {
    const url = `${API_BASE_URL}${endpoint}`;
    console.log("🌐 Fetch Request:", options.method || "GET", url);
@@ -156,6 +149,7 @@ const fetchRequest = async <T>(endpoint: string, options: RequestInit = {}): Pro
             Accept: "application/json",
             ...options.headers,
          },
+         mode: "cors",
       });
 
       if (!response.ok) {
@@ -171,7 +165,58 @@ const fetchRequest = async <T>(endpoint: string, options: RequestInit = {}): Pro
    }
 };
 
-// Smart API request with dual fallbacks
+// XMLHttpRequest fallback (for debugging)
+const xmlHttpRequest = async <T>(endpoint: string, options: RequestInit = {}): Promise<T> => {
+   const url = `${API_BASE_URL}${endpoint}`;
+   console.log("📡 XMLHttp Request:", options.method || "GET", url);
+
+   return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+
+      xhr.open(options.method || "GET", url, true);
+      xhr.setRequestHeader("Content-Type", "application/json");
+      xhr.setRequestHeader("Accept", "application/json");
+
+      xhr.onreadystatechange = function () {
+         if (xhr.readyState === 4) {
+            if (xhr.status >= 200 && xhr.status < 300) {
+               try {
+                  const data = JSON.parse(xhr.responseText);
+                  console.log("✅ XMLHttp Success:", data);
+                  resolve(data);
+               } catch (e) {
+                  console.log("📄 Non-JSON response:", xhr.responseText);
+                  resolve(xhr.responseText as any);
+               }
+            } else {
+               console.error("❌ XMLHttp Error:", xhr.status, xhr.statusText);
+               reject(new Error(`HTTP ${xhr.status}: ${xhr.statusText}`));
+            }
+         }
+      };
+
+      xhr.onerror = function () {
+         console.error("❌ XMLHttp Network Error");
+         reject(new Error("Network error"));
+      };
+
+      xhr.ontimeout = function () {
+         console.error("⏰ XMLHttp Timeout");
+         reject(new Error("Request timeout"));
+      };
+
+      xhr.timeout = 15000;
+
+      let body: string | null = null;
+      if (options.body) {
+         body = typeof options.body === "string" ? options.body : JSON.stringify(options.body);
+      }
+
+      xhr.send(body);
+   });
+};
+
+// Smart API request with multiple fallbacks
 const apiRequest = async <T>(
    endpoint: string,
    options: {
@@ -179,26 +224,34 @@ const apiRequest = async <T>(
       body?: any;
    } = {}
 ): Promise<T> => {
+   const requestOptions = {
+      method: options.method || "GET",
+      data: options.body, // For Zalo request
+      body: options.body ? JSON.stringify(options.body) : undefined, // For fetch
+   };
+
    // Try Zalo request first if in Zalo Mini App
    if (isZaloMiniApp()) {
       try {
          console.log("🎯 Trying Zalo request...");
-         return await zaloRequest<T>(endpoint, {
-            method: options.method,
-            data: options.body,
-         });
+         return await zaloRequest<T>(endpoint, requestOptions);
       } catch (error) {
          console.warn("⚠️ Zalo request failed, trying fetch...", error);
       }
    }
 
-   // Fallback to standard fetch
+   // Try fetch as fallback
    try {
       console.log("🎯 Trying fetch request...");
-      return await fetchRequest<T>(endpoint, {
-         method: options.method || "GET",
-         body: options.body ? JSON.stringify(options.body) : undefined,
-      });
+      return await fetchRequest<T>(endpoint, requestOptions);
+   } catch (error) {
+      console.warn("⚠️ Fetch failed, trying XMLHttpRequest...", error);
+   }
+
+   // Final fallback to XMLHttpRequest
+   try {
+      console.log("🎯 Trying XMLHttpRequest...");
+      return await xmlHttpRequest<T>(endpoint, requestOptions);
    } catch (error) {
       console.error("💥 All request methods failed:", error);
       throw error;
